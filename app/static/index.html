@@ -1,56 +1,68 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bokaro Biometric Attendance System</title><link rel="stylesheet" href="/static/styles.css"></head>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>STUDENT MANAGEMENT SYSTEM</title><link rel="stylesheet" href="/static/styles.css">
+</head>
 <body>
 <div id="login" class="auth-wrap"><form class="auth-card" id="loginForm">
-<h2 style="margin-bottom:8px">Let's Get Started</h2><p class="muted">Bokaro Biometric Attendance System</p>
+<h2 id="loginBrand" style="margin-bottom:8px">STUDENT MANAGEMENT SYSTEM</h2><p class="muted">Secure Student & Biometric Management</p>
 <label>Username</label><input id="username" autocomplete="username" required>
 <label>Password</label><input id="password" type="password" autocomplete="current-password" required>
 <button class="btn btn-primary" style="width:100%;justify-content:center">Sign In</button><p id="loginMsg" class="muted" style="margin-top:14px"></p>
 </form></div>
 <div id="app" class="app-shell hidden">
-<aside class="sidebar" id="sidebar"><div class="sidebar-header"><span>◉</span><span>Admin Portal</span></div>
+<aside class="sidebar" id="sidebar"><div class="sidebar-header"><span>◉</span><span>STUDENT MANAGEMENT</span></div>
 <ul class="sidebar-menu">
 <li><a class="menu-item active" href="#" data-view="dashboard">◉ Dashboard</a></li>
 <li><a class="menu-item" href="#" data-view="accounts">♙ Account Management</a></li>
-<li><a class="menu-item" href="#" data-view="batches">▦ Batches & Limit Manager</a></li>
+<li><a class="menu-item" href="#" data-view="batches">▦ My Batches</a></li>
 <li><a class="menu-item" href="#" data-view="students">♧ View Students</a></li>
 <li><a class="menu-item" href="#" data-view="add">＋ Add Student / Capture</a></li>
 <li><a class="menu-item" href="#" data-view="search">⌕ Search Students</a></li>
-<li><a class="menu-item" href="#" data-view="settings">⚙ Scanner & Settings</a></li>
+<li><a class="menu-item" href="#" data-view="settings">⚙ Limits & Scanner</a></li>
 <li><a class="menu-item" href="#" id="logout">⇥ Logout</a></li>
 </ul></aside>
-<div class="main-wrapper"><header class="top-navbar"><div class="navbar-left"><button class="hamburger-btn" id="collapse">☰</button><span class="page-title">Bokaro Biometric Attendance System</span></div><div class="navbar-right"><span id="who" class="muted"></span><button class="theme-toggle-btn" id="theme">☼</button></div></header>
+<div class="main-wrapper"><header class="top-navbar"><div class="navbar-left"><button class="hamburger-btn" id="collapse">☰</button><span class="page-title" id="brandTitle">STUDENT MANAGEMENT SYSTEM</span></div><div class="navbar-right"><span id="who" class="muted"></span><button class="theme-toggle-btn" id="theme">☼</button></div></header>
 <main class="content-area">
 <section id="view-dashboard"><div class="panel-header">Dashboard <span id="roleBadge" class="status"></span></div><div class="dashboard-grid">
 <div class="stat-card red"><div class="card-title">Total Students</div><div class="card-value" id="metricStudents">0</div></div>
 <div class="stat-card green"><div class="card-title">Active Batches</div><div class="card-value" id="metricBatches">0</div></div>
 <div class="stat-card yellow"><div class="card-title">Accounts Managed</div><div class="card-value" id="metricAccounts">0</div></div>
 <div class="stat-card pink"><div class="card-title">My Role</div><div class="card-value" id="metricRole">—</div></div></div>
-<div class="panel"><div class="panel-header">System Overview</div><p class="muted">Enroll students using the genuine Mantra MFS100 Client Service. Captures are never replaced with generated or placeholder fingerprints.</p><div id="notice" class="notice">Connect the MFS100 scanner to this Windows computer and ensure Mantra Client Service is running.</div></div></section>
+<div class="panel"><div class="panel-header">System Overview</div><p class="muted">Manage Admins, Centers, batches and student records with role-based access. Fingerprints are accepted only from the real Mantra MFS100 Client Service.</p><div id="notice" class="notice">Connect the MFS100 scanner to this Windows computer and ensure Mantra Client Service is running.</div></div></section>
 
-<section id="view-accounts" class="hidden"><div class="panel"><div class="panel-header">Create Account</div><form id="accountForm"><div class="form-grid">
+<section id="view-accounts" class="hidden">
+<div class="panel"><div class="panel-header">Create Account</div><form id="accountForm"><div class="form-grid">
 <div class="form-group"><label>Account Type</label><select class="form-control" id="accountRole" required><option value="admin">Admin</option><option value="center">Center</option></select></div>
 <div class="form-group"><label>Username</label><input class="form-control" id="accountUsername" required minlength="3"></div>
 <div class="form-group"><label>Display Name</label><input class="form-control" id="accountName" required></div>
 <div class="form-group"><label>Password setup</label><select class="form-control" id="passwordMode"><option value="set">Set password now</option><option value="generate">Generate temporary password</option></select></div>
-<div class="form-group" id="passwordWrap"><label>Initial Password</label><input class="form-control" id="accountPassword" type="password" minlength="10"></div>
+<div class="form-group" id="passwordWrap"><label>Initial Password (minimum 12 characters)</label><input class="form-control" id="accountPassword" type="password" minlength="12"></div>
+<div class="form-group hidden" id="adminQuotaFields"><label>Maximum Centers this Admin can create</label><input class="form-control" id="maxCenters" type="number" min="1" max="10000" value="1"></div>
 </div><button class="btn btn-primary">Create Account</button><p id="accountMsg" class="muted"></p></form></div>
-<div class="panel"><div class="panel-header">Accounts in My Scope</div><div class="table-responsive"><table class="custom-table"><thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th>Created</th></tr></thead><tbody id="accountsRows"></tbody></table></div></div></section>
+<div class="panel"><div class="panel-header">Accounts in My Scope</div><div class="table-responsive"><table class="custom-table"><thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Center Quota</th><th>Status</th><th>Created</th></tr></thead><tbody id="accountsRows"></tbody></table></div></div></section>
 
-<section id="view-batches" class="hidden"><div class="panel"><div class="panel-header">Batches & Limit Manager</div><form id="batchForm" class="form-grid"><div class="form-group"><label>Batch Name / Code</label><input class="form-control" id="batchName" required></div><div class="form-group"><label>Student Limit</label><input class="form-control" id="batchLimit" type="number" min="1" value="30" required></div><div><button class="btn btn-primary">Create Batch</button></div></form><div class="table-responsive"><table class="custom-table"><thead><tr><th>Batch</th><th>Limit</th><th>Enrolled</th></tr></thead><tbody id="batchesRows"></tbody></table></div></div></section>
+<section id="view-batches" class="hidden"><div class="panel"><div class="panel-header">My Batches</div><p id="batchLimitInfo" class="notice">Your Admin assigns the batch and candidate limits.</p><form id="batchForm" class="form-grid"><div class="form-group"><label>Batch Name / Code</label><input class="form-control" id="batchName" required></div><div><button class="btn btn-primary">Create Batch</button></div></form><p id="batchMsg" class="muted"></p><div class="table-responsive"><table class="custom-table"><thead><tr><th>Batch</th><th>Candidate Limit</th><th>Enrolled</th></tr></thead><tbody id="batchesRows"></tbody></table></div></div></section>
 
 <section id="view-add" class="hidden"><div class="panel"><div class="panel-header">Add Student</div><form id="studentForm"><div class="form-grid">
 <div class="form-group"><label>Student Name</label><input class="form-control" id="studentName" required></div>
 <div class="form-group"><label>Student ID / Registration No.</label><input class="form-control" id="studentCode" required></div>
 <div class="form-group"><label>Mobile Number</label><input class="form-control" id="studentMobile"></div>
 <div class="form-group"><label>Batch</label><select class="form-control" id="studentBatch" required></select></div>
-</div><div class="notice">Capture all five fingers with the connected MFS100 scanner. A capture is accepted only when the real service returns an image and biometric template.</div>
+</div><div class="notice">Capture all five fingers with the connected MFS100 scanner. The system does not generate or substitute fingerprint data.</div>
 <div class="btn-group"><button type="button" class="btn btn-warning" id="scannerCheck">Check Scanner</button><span id="scannerStatus" class="muted">Not checked</span></div>
 <div class="fingerprint-grid" id="fingerGrid"></div><div style="margin-top:24px"><button class="btn btn-success">Save Student & Fingerprints</button></div><p id="studentMsg" class="muted"></p></form></div></section>
 
 <section id="view-students" class="hidden"><div class="panel"><div class="panel-header">View Students <button class="btn btn-primary" id="reloadStudents">Refresh</button></div><div class="table-responsive"><table class="custom-table"><thead><tr><th>Student</th><th>Student ID</th><th>Batch</th><th>Mobile</th><th>Fingerprints</th><th>Created</th></tr></thead><tbody id="studentsRows"></tbody></table></div></div></section>
 <section id="view-search" class="hidden"><div class="search-hero"><h3>Search Students</h3><input class="search-input-field" id="searchBox" placeholder="Search name, student ID, mobile or batch"></div><div class="panel"><div class="table-responsive"><table class="custom-table"><thead><tr><th>Student</th><th>Student ID</th><th>Batch</th><th>Mobile</th><th>Fingerprints</th></tr></thead><tbody id="searchRows"></tbody></table></div></div></section>
-<section id="view-settings" class="hidden"><div class="panel"><div class="panel-header">Mantra MFS100 Scanner</div><p>Client Service endpoint: <code>https://localhost:8003/mfs100/</code></p><p class="muted">The Mantra Client Service and driver must be installed and running on the Windows PC connected to the scanner. Browser certificate trust may be required for localhost HTTPS.</p><button class="btn btn-warning" id="scannerCheck2">Test Scanner Connection</button><p id="scannerStatus2" class="muted"></p></div></section>
+<section id="view-settings" class="hidden">
+<div class="panel hidden" id="adminLimitsPanel"><div class="panel-header">Center Batch Limits</div><p class="muted">These settings apply to every Center created by this Admin. Candidate limit defaults to 35 and may be increased by Admin.</p><form id="limitsForm" class="form-grid">
+<div class="form-group"><label>Maximum batches per Center</label><input class="form-control" id="maxBatchesPerCenter" type="number" min="1" required></div>
+<div class="form-group"><label>Maximum candidates per batch (minimum 35)</label><input class="form-control" id="maxCandidatesPerBatch" type="number" min="35" value="35" required></div>
+<div><button class="btn btn-primary">Save Center Limits</button></div></form><p id="currentLimits" class="notice"></p><p id="limitsMsg" class="muted"></p></div>
+<div class="panel"><div class="panel-header">Mantra MFS100 Scanner</div><p>Client Service endpoint: <code>https://localhost:8003/mfs100/</code></p><p class="muted">The Mantra Client Service and driver must be installed and running on the Windows PC physically connected to the scanner. The browser must trust the service's localhost HTTPS certificate.</p><button class="btn btn-warning" id="scannerCheck2">Test Scanner Connection</button><p id="scannerStatus2" class="muted"></p></div>
+</section>
 </main></div></div>
 <script src="/static/jquery-1.8.2.js"></script><script src="/static/mfs100-9.0.2.6.js"></script><script src="/static/app.js"></script>
 </body></html>
