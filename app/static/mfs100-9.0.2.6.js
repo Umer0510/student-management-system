@@ -92,7 +92,6 @@ function GetProtoRbdData(BiometricArray) {
 
 function PostMFS100Client(method, jsonData) {
     var res;
-    jQuery.support.cors = true;
     var httpStaus = false;
     jQuery.ajax({
         type: "POST",
@@ -115,7 +114,6 @@ function PostMFS100Client(method, jsonData) {
 }
 function GetMFS100Client(method) {
     var res;
-    jQuery.support.cors = true;
     var httpStaus = false;
     jQuery.ajax({
         type: "GET",
