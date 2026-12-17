@@ -123,7 +123,7 @@ class StudentIn(BaseModel):
     student_code: str = Field(min_length=1, max_length=80)
     mobile: str = ""
     batch_id: str
-    fingers: list[FingerIn]
+    fingers: list[FingerIn] = Field(default_factory=list)
 
 
 def current_user(authorization: str = Header(default=""), d=Depends(database)):
@@ -465,10 +465,11 @@ def list_batches(user=Depends(current_user), d=Depends(database)):
 def create_student(payload: StudentIn, user=Depends(current_user), d=Depends(database)):
     if user["role"] != "center":
         raise HTTPException(403, "Only Center accounts can enroll students")
-    if len(payload.fingers) != 5 or {
-        finger.finger_index for finger in payload.fingers
-    } != {1, 2, 3, 4, 5}:
-        raise HTTPException(400, "Exactly five distinct real finger captures are required")
+    finger_indices = [finger.finger_index for finger in payload.fingers]
+    if not finger_indices:
+        raise HTTPException(400, "Capture at least one finger before saving the student")
+    if len(finger_indices) != len(set(finger_indices)):
+        raise HTTPException(400, "Duplicate finger numbers were submitted")
 
     batch_id = oid(payload.batch_id)
     batch = d.batches.find_one({"_id": batch_id, "scope_id": user["_id"]})
@@ -491,7 +492,7 @@ def create_student(payload: StudentIn, user=Depends(current_user), d=Depends(dat
         "center_id": user["_id"],
         "admin_id": user["parent_id"],
         "fingerprints": biometrics,
-        "fingerprint_count": 5,
+        "fingerprint_count": len(biometrics),
         "created_by": user["_id"],
         "created_at": now(),
     }
@@ -512,8 +513,89 @@ def list_students(user=Depends(current_user), d=Depends(database)):
             "student_code": student["student_code"],
             "mobile": student.get("mobile", ""),
             "batch_name": student.get("batch_name", ""),
-            "fingerprint_count": student.get("fingerprint_count", 0),
+            "fingerprint_count": len(student.get("fingerprints", [])),
+            "finger_indices": sorted(
+                item.get("finger_index") for item in student.get("fingerprints", [])
+                if item.get("finger_index") in (1, 2, 3, 4, 5)
+            ),
             "created_at": student["created_at"].isoformat(),
         }
         for student in d.students.find(query).sort("created_at", -1).limit(1000)
     ]
+
+
+def read_biometric_image(fingerprint):
+    location = fingerprint.get("image_location", {})
+    if location.get("storage") == "s3":
+        bucket = os.getenv("S3_BUCKET")
+        if not bucket:
+            raise HTTPException(503, "S3_BUCKET is not configured")
+        s3 = boto3.client(
+            "s3",
+            endpoint_url=os.getenv("S3_ENDPOINT") or None,
+            aws_access_key_id=os.getenv("S3_ACCESS_KEY"),
+            aws_secret_access_key=os.getenv("S3_SECRET_KEY"),
+            region_name=os.getenv("S3_REGION", "auto"),
+        )
+        encrypted = s3.get_object(Bucket=bucket, Key=location["key"])["Body"].read()
+    else:
+        path = Path(location.get("path", "")).resolve()
+        root = LOCAL_DIR.resolve()
+        if root not in path.parents or not path.is_file():
+            raise HTTPException(404, "Fingerprint image file is unavailable")
+        encrypted = path.read_bytes()
+    try:
+        return Fernet(BIO_KEY.encode()).decrypt(encrypted)
+    except Exception:
+        raise HTTPException(500, "Could not decrypt fingerprint image")
+
+
+def biometric_image_type(data):
+    if data.startswith(bytes([137, 80, 78, 71, 13, 10, 26, 10])):
+        return "image/png", "png"
+    if data.startswith(bytes([255, 216, 255])):
+        return "image/jpeg", "jpg"
+    if data.startswith(b"BM"):
+        return "image/bmp", "bmp"
+    return "application/octet-stream", "bin"
+
+
+@app.get("/api/students/{student_id}/fingerprints")
+def get_student_fingerprints(student_id: str, user=Depends(current_user), d=Depends(database)):
+    student = d.students.find_one({"_id": oid(student_id), **account_scope_query(user, d)})
+    if not student:
+        raise HTTPException(404, "Student not found")
+    result = []
+    for item in sorted(student.get("fingerprints", []), key=lambda x: x.get("finger_index", 0)):
+        raw = read_biometric_image(item)
+        media_type, extension = biometric_image_type(raw)
+        result.append({
+            "finger_index": item["finger_index"],
+            "image_base64": base64.b64encode(raw).decode("ascii"),
+            "media_type": media_type,
+            "extension": extension,
+            "quality": item.get("quality", 0),
+            "nfiq": item.get("nfiq"),
+        })
+    return {"student_id": student_id, "fingerprints": result}
+
+
+@app.post("/api/students/{student_id}/fingers")
+def add_missing_finger(student_id: str, payload: FingerIn, user=Depends(current_user), d=Depends(database)):
+    if user["role"] != "center":
+        raise HTTPException(403, "Only Center accounts can add missing fingerprints")
+    student = d.students.find_one({"_id": oid(student_id), "scope_id": user["_id"]})
+    if not student:
+        raise HTTPException(404, "Student not found in your Center account")
+    existing = student.get("fingerprints", [])
+    if any(item.get("finger_index") == payload.finger_index for item in existing):
+        raise HTTPException(409, "This finger is already captured")
+    saved = save_bio(student["_id"], payload)
+    count = len(existing) + 1
+    d.students.update_one(
+        {"_id": student["_id"], "scope_id": user["_id"]},
+        {"$push": {"fingerprints": saved}, "$set": {
+            "fingerprint_count": count, "fingerprints_updated_at": now()
+        }},
+    )
+    return {"message": "Missing fingerprint added successfully", "fingerprint_count": count}
