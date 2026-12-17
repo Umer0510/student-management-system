@@ -108,7 +108,7 @@ function PostMFS100Client(method, jsonData) {
             res = { httpStaus: httpStaus, data: data };
         },
         error: function (jqXHR, ajaxOptions, thrownError) {
-            res = { httpStaus: httpStaus, err: getHttpError(jqXHR) };
+            res = { httpStaus: httpStaus, err: getHttpError(jqXHR, thrownError) };
         },
     });
     return res;
@@ -134,7 +134,7 @@ function GetMFS100Client(method) {
     });
     return res;
 }
-function getHttpError(jqXHR) {
+function getHttpError(jqXHR, thrownError) {
     var err = "Unhandled Exception";
     if (jqXHR.status === 0) {
         err = 'Service Unavailable';
