@@ -17,9 +17,18 @@ async function loadBatches(){try{batches=await api('/batches');$('batchesRows').
 $('batchForm').onsubmit=async e=>{e.preventDefault();try{await api('/batches',{method:'POST',body:JSON.stringify({name:$('batchName').value})});e.target.reset();loadBatches()}catch(x){msg('batchMsg',x.message)}};
 async function loadLimits(){try{const l=await api('/limits');if(me.role==='admin'){$('maxBatchesPerCenter').value=l.max_batches_per_center||1;$('maxCandidatesPerBatch').value=l.max_candidates_per_batch||35;msg('currentLimits',`Centers created: ${l.centers_created} / ${l.max_centers}. Current batch limit: ${l.max_batches_per_center||'Not configured'} per Center; ${l.max_candidates_per_batch} candidates per batch.`)} }catch(e){msg('limitsMsg',e.message)}}
 $('limitsForm').onsubmit=async e=>{e.preventDefault();try{const r=await api('/admin/limits',{method:'PATCH',body:JSON.stringify({max_batches_per_center:Number($('maxBatchesPerCenter').value),max_candidates_per_batch:Number($('maxCandidatesPerBatch').value)})});msg('limitsMsg',`Saved: ${r.max_batches_per_center} batches per Center, ${r.max_candidates_per_batch} candidates per batch.`)}catch(x){msg('limitsMsg',x.message)}};
-async function loadStudents(){try{students=await api('/students');renderStudents();renderSearch()}catch(e){console.error(e)}}
-function renderStudents(){$('studentsRows').innerHTML=students.map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(s.student_code)}</td><td>${esc(s.batch_name||'')}</td><td>${esc(s.mobile||'')}</td><td>${s.fingerprint_count}/5</td><td>${new Date(s.created_at).toLocaleDateString()}</td></tr>`).join('')||'<tr><td colspan="6">No students found</td></tr>'}
-function renderSearch(){const q=$('searchBox').value.toLowerCase();$('searchRows').innerHTML=students.filter(s=>[s.name,s.student_code,s.mobile,s.batch_name].join(' ').toLowerCase().includes(q)).map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(s.student_code)}</td><td>${esc(s.batch_name||'')}</td><td>${esc(s.mobile||'')}</td><td>${s.fingerprint_count}/5</td></tr>`).join('')}
+async function loadStudents(){try{students=await api('/students');renderStudents();renderSearch();await Promise.all(students.map(async s=>{try{s.fingerprints=(await api('/students/'+s.id+'/fingerprints')).fingerprints||[]}catch(e){s.fingerprints=[]}}));renderStudents()}catch(e){console.error(e)}}
+function renderStudents(){
+ $('studentsRows').innerHTML=students.map(s=>{
+  const thumbs=(s.fingerprints||[]).map(f=>'<button type="button" class="finger-thumb-button" title="View / download finger '+f.finger_index+'" onclick="openFingerprints(\''+s.id+'\')"><img class="finger-thumb" alt="Finger '+f.finger_index+'" src="data:'+f.media_type+';base64,'+f.image_base64+'"></button>').join('');
+  const add=me&&me.role==='center'?'<button class="btn btn-warning btn-small" onclick="openAddMissing(\''+s.id+'\')">Add Missing</button>':'';
+  return '<tr><td>'+esc(s.name)+'</td><td>'+esc(s.student_code)+'</td><td>'+esc(s.batch_name||'')+'</td><td>'+esc(s.mobile||'')+'</td><td><div class="finger-thumb-row">'+(thumbs||'<span class="muted">No images</span>')+'</div><span class="muted">'+(s.fingerprints||[]).length+'/5 captured</span><br><button class="btn btn-primary btn-small" onclick="openFingerprints(\''+s.id+'\')">View / Download</button> '+add+'</td><td>'+new Date(s.created_at).toLocaleDateString()+'</td></tr>';
+ }).join('')||'<tr><td colspan="6">No students found</td></tr>';
+}
+function renderSearch(){
+ const q=$('searchBox').value.toLowerCase();
+ $('searchRows').innerHTML=students.filter(s=>[s.name,s.student_code,s.mobile,s.batch_name].join(' ').toLowerCase().includes(q)).map(s=>'<tr><td>'+esc(s.name)+'</td><td>'+esc(s.student_code)+'</td><td>'+esc(s.batch_name||'')+'</td><td>'+esc(s.mobile||'')+'</td><td>'+(s.fingerprints||[]).length+'/5 <button class="btn btn-primary btn-small" onclick="openFingerprints(\''+s.id+'\')">View / Download</button></td></tr>').join('');
+}
 $('searchBox').oninput=renderSearch;$('reloadStudents').onclick=loadStudents;
 function buildFingers(){const names=['Right Thumb','Right Index','Right Middle','Right Ring','Right Little'];$('fingerGrid').innerHTML=names.map((n,i)=>`<div class="finger-box"><b>${n}</b><div class="finger-preview" id="preview${i}"><span class="placeholder-text">No capture</span></div><div id="quality${i}" class="muted">Not captured</div><button type="button" class="capture-btn" id="cap${i}" onclick="captureFinger(${i})">Capture Finger ${i+1}</button></div>`).join('')}
 function unwrapMfs(response){if(!response)throw Error('No response from Mantra Client Service');if(response.httpStaus===false)throw Error(response.err||'Mantra service request failed');const data=response.data;if(!data||typeof data!=='object')throw Error('Mantra service returned an empty or invalid data object');return data}
@@ -27,6 +36,56 @@ async function scannerInfo(){try{const response=GetMFS100Info();return unwrapMfs
 async function checkScanner(){try{const d=await scannerInfo();const details=JSON.stringify(d);$('scannerStatus').textContent='Service reachable';$('scannerStatus2').textContent='Service reachable: '+details.slice(0,180);msg('notice','Mantra Client Service responded. Check scanner details before capture.')}catch(e){$('scannerStatus').textContent=e.message;$('scannerStatus2').textContent=e.message;msg('notice',e.message)}}
 $('scannerCheck').onclick=checkScanner;$('scannerCheck2').onclick=checkScanner;
 async function captureFinger(i){const b=$('cap'+i);b.disabled=true;b.textContent='Capturing…';try{const response=CaptureFinger(60,10000);const result=unwrapMfs(response);if(Number(result.ErrorCode)!==0)throw Error(result.ErrorDescription||('Mantra capture error '+result.ErrorCode));const image=result.BitmapData||result.IsoImage;if(!image)throw Error('Capture response has no BitmapData/IsoImage. Service fields: '+Object.keys(result).join(', '));const template=result.IsoTemplate||result.AnsiTemplate;if(!template)throw Error('Capture response has no ISO/ANSI template. Service fields: '+Object.keys(result).join(', '));captures[i]={image,template,quality:Number(result.Quality)||0,nfiq:result.Nfiq??null};$('preview'+i).innerHTML=`<img alt="Captured fingerprint" src="data:image/bmp;base64,${image}">`;$('quality'+i).textContent='Quality: '+captures[i].quality+(captures[i].nfiq!==null?' · NFIQ '+captures[i].nfiq:'');b.classList.add('captured');b.textContent='Captured ✓'}catch(e){alert('Fingerprint capture failed: '+e.message);b.textContent='Retry Capture'}finally{b.disabled=false}}
-$('studentForm').onsubmit=async e=>{e.preventDefault();if(Object.keys(captures).length!==5){msg('studentMsg','Please capture all five fingers before saving.');return}try{msg('studentMsg','Saving student and biometric records…');const fingers=Object.entries(captures).map(([i,v])=>({finger_index:Number(i)+1,image_base64:v.image,iso_template:v.template,quality:v.quality,nfiq:v.nfiq}));await api('/students',{method:'POST',body:JSON.stringify({name:$('studentName').value,student_code:$('studentCode').value,mobile:$('studentMobile').value,batch_id:$('studentBatch').value,fingers})});msg('studentMsg','Student and five encrypted fingerprint records saved successfully.');e.target.reset();captures={};buildFingers();dashboard()}catch(x){msg('studentMsg',x.message)}};
+$('studentForm').onsubmit=async e=>{e.preventDefault();if(Object.keys(captures).length<1){msg('studentMsg','Capture at least one finger before saving.');return}try{msg('studentMsg','Saving student and biometric records…');const fingers=Object.entries(captures).map(([i,v])=>({finger_index:Number(i)+1,image_base64:v.image,iso_template:v.template,quality:v.quality,nfiq:v.nfiq}));await api('/students',{method:'POST',body:JSON.stringify({name:$('studentName').value,student_code:$('studentCode').value,mobile:$('studentMobile').value,batch_id:$('studentBatch').value,fingers})});msg('studentMsg','Student saved successfully. Missing fingers can be added later from the Student List.');e.target.reset();captures={};buildFingers();dashboard();loadStudents()}catch(x){msg('studentMsg',x.message)}};
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 boot();
+
+async function openFingerprints(studentId){
+ try{
+  const data=await api('/students/'+studentId+'/fingerprints');
+  const student=students.find(x=>x.id===studentId);
+  $('fingerprintModalTitle').textContent=(student?student.name+' · '+student.student_code:'Student')+' — Fingerprints';
+  const grid=$('fingerprintModalGrid');grid.innerHTML='';
+  const names=['Right Thumb','Right Index','Right Middle','Right Ring','Right Little'];
+  for(let i=1;i<=5;i++){
+   const f=data.fingerprints.find(x=>x.finger_index===i),card=document.createElement('div');card.className='finger-box';
+   const h=document.createElement('b');h.textContent=names[i-1];card.appendChild(h);
+   if(f){
+    const src='data:'+f.media_type+';base64,'+f.image_base64;
+    const img=document.createElement('img');img.src=src;img.alt=names[i-1];img.className='finger-modal-image';card.appendChild(img);
+    const q=document.createElement('p');q.className='muted';q.textContent='Quality: '+f.quality;card.appendChild(q);
+    const dl=document.createElement('button');dl.className='btn btn-primary btn-small';dl.textContent='Download image';
+    dl.onclick=()=>{const a=document.createElement('a');a.href=src;a.download=(student?student.student_code:'student')+'_finger_'+i+'.'+(f.extension||'bin');a.click()};card.appendChild(dl);
+   }else{const p=document.createElement('p');p.className='muted';p.textContent='Not captured';card.appendChild(p)}
+   grid.appendChild(card);
+  }
+  $('fingerprintModal').classList.remove('hidden');
+ }catch(e){alert(e.message)}
+}
+function closeFingerprintModal(){$('fingerprintModal').classList.add('hidden')}
+function openAddMissing(studentId){
+ const student=students.find(x=>x.id===studentId);if(!student)return;
+ const existing=(student.fingerprints||[]).map(x=>x.finger_index);
+ const names=['Right Thumb','Right Index','Right Middle','Right Ring','Right Little'];
+ $('missingStudentLabel').textContent=student.name+' · '+student.student_code+' ('+existing.length+'/5 captured)';
+ $('missingFingerSelect').innerHTML=[1,2,3,4,5].filter(i=>!existing.includes(i)).map(i=>'<option value="'+i+'">'+names[i-1]+'</option>').join('');
+ $('missingCapturePreview').innerHTML='<span class="placeholder-text">No capture</span>';
+ $('missingCaptureStatus').textContent='';$('missingCaptureBtn').disabled=false;$('missingCaptureBtn').textContent='Capture selected missing finger';
+ $('missingCaptureBtn').onclick=async()=>{
+  const i=Number($('missingFingerSelect').value),btn=$('missingCaptureBtn');if(!i)return;
+  btn.disabled=true;btn.textContent='Capturing…';
+  try{
+   const r=unwrapMfs(CaptureFinger(60,10000));if(Number(r.ErrorCode)!==0)throw Error(r.ErrorDescription||'Fingerprint capture failed');
+   const image=r.BitmapData||r.IsoImage,template=r.IsoTemplate||r.AnsiTemplate;if(!image||!template)throw Error('Capture response is missing image or template');
+   $('missingCapturePreview').innerHTML='<img class="finger-modal-image" alt="Captured fingerprint" src="data:image/bmp;base64,'+image+'">';
+   $('missingCaptureStatus').textContent='Saving fingerprint securely…';
+   const result=await api('/students/'+studentId+'/fingers',{method:'POST',body:JSON.stringify({finger_index:i,image_base64:image,iso_template:template,quality:Number(r.Quality)||0,nfiq:r.Nfiq??null})});
+   $('missingCaptureStatus').textContent=result.message+' ('+result.fingerprint_count+'/5)';btn.textContent='Saved ✓';await loadStudents();
+   const remaining=[1,2,3,4,5].filter(n=>!((students.find(x=>x.id===studentId)||{}).fingerprints||[]).some(f=>f.finger_index===n));
+   $('missingFingerSelect').innerHTML=remaining.map(n=>'<option value="'+n+'">'+names[n-1]+'</option>').join('');
+   if(!remaining.length){btn.disabled=true;$('missingCaptureStatus').textContent='All five fingerprints have been captured.'}
+  }catch(e){$('missingCaptureStatus').textContent=e.message;btn.disabled=false;btn.textContent='Retry capture'}
+ };
+ $('missingFingerModal').classList.remove('hidden');
+}
+function closeMissingModal(){$('missingFingerModal').classList.add('hidden')}
