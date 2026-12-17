@@ -1,53 +1,77 @@
-# Student Biometric Management System
+# STUDENT MANAGEMENT SYSTEM
 
-This first working build follows the uploaded **Bokaro Biometric Attendance System** design language (dark dashboard, left navigation, colored metric cards, student master, batch manager, search and theme toggle) and connects it to a FastAPI + MongoDB backend.
+A FastAPI + MongoDB Atlas student management application with role-based account administration and Mantra MFS100 fingerprint capture integration.
 
-## Role hierarchy
-- Super Admin: creates Admin accounts; sees system-wide student metrics and records.
-- Admin: creates Center accounts; manages batches and students within their account scope.
-- Center: manages its own batches and enrolls students.
-- Both account-password modes are supported: creator sets an initial password, or the system generates a one-time temporary password. Every created account is marked to change its password (password-change endpoint/UI is a follow-up item in this build).
+## Role hierarchy and limits
+
+- **Super Admin** creates Admin accounts only and assigns each Admin a maximum Center quota.
+- **Admin** creates Center accounts only, within the quota assigned by Super Admin.
+- **Admin** configures the maximum number of batches each Center may create and the candidate limit for each new batch. Candidate limit defaults to 35; Admin may increase it.
+- **Center** creates its own batches within the Admin-assigned batch quota and enrolls students. A Center cannot set or increase its own limits.
+- Admin dashboards and student/batch lists include data belonging to their own Centers. Centers see only their own records.
+- Account creation supports creator-set passwords or generated temporary passwords. Set passwords must be at least 12 characters.
+
+These rules are enforced by the API, not only by hiding UI controls.
 
 ## Requirements
+
 - Windows 10/11
 - Python 3.11+
-- MongoDB Atlas (or a MongoDB server)
-- Mantra MFS100 driver and **MFS100 Client Service 9.x** installed and running on the PC physically connected to the scanner.
+- MongoDB Atlas (or MongoDB server)
+- Mantra MFS100 driver and MFS100 Client Service 9.x installed and running on the PC connected to the scanner.
 
 ## Setup
-1. Extract this folder.
-2. Open PowerShell in this folder and run:
+
+1. Open PowerShell in the project folder.
+2. Create and activate a virtual environment:
    ```powershell
    py -3.11 -m venv .venv
+   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
    .\.venv\Scripts\Activate.ps1
+   ```
+3. Install dependencies and create the environment file:
+   ```powershell
+   python -m pip install --upgrade pip
    pip install -r requirements.txt
    Copy-Item .env.example .env
    ```
-3. Edit `.env`: set `MONGODB_URI`, database name, and a long random `JWT_SECRET`. Never share or commit `.env`.
-4. Create the first Super Admin interactively:
+4. Edit `.env` locally. Set `MONGODB_URI`, `MONGODB_DB`, `JWT_SECRET`, and `BIOMETRIC_ENCRYPTION_KEY`. Generate keys with:
+   ```powershell
+   python -c "import secrets; print(secrets.token_urlsafe(64))"
+   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+   ```
+   Keep the Fernet key safe and backed up. If it is lost, encrypted biometric images/templates cannot be decrypted. Never commit or share `.env`.
+5. Create the first Super Admin:
    ```powershell
    python scripts/bootstrap_super_admin.py
    ```
-   The password is entered privately at the terminal and is stored only as an Argon2 hash.
-5. Start the server:
+   Enter the username and password at the terminal prompt. The password is stored as an Argon2 hash.
+6. Start the server:
    ```powershell
    uvicorn app.main:app --host 127.0.0.1 --port 8000
    ```
-6. Open http://127.0.0.1:8000
+7. Open http://127.0.0.1:8000
 
-## MFS100 capture
-The project includes the uploaded `mfs100-9.0.2.6.js` SDK and its jQuery dependency. It uses the SDK's documented local HTTPS service at `https://localhost:8003/mfs100/`, not the incorrect port 11100 endpoint from the supplied HTML. Capture calls `CaptureFinger(60, 10000)` and accepts only a real service response containing both an image and ISO/ANSI template. There is deliberately **no fake fingerprint generator or synthetic fallback**.
+## MFS100
 
-If localhost HTTPS fails, open the Mantra service's own test page on that same PC, confirm the service and driver, and trust/install its localhost certificate as documented by the vendor. Browser mixed-content/certificate policy can block calls from a non-secure origin; for production, host the app over HTTPS and keep the scanner service on the same client PC.
+The included SDK calls the local Mantra service at `https://localhost:8003/mfs100/`. The SDK wraps its JSON response in a `data` property; the app now unwraps that response before checking capture fields. The app expects the service's capture JSON to contain an error code, a fingerprint bitmap (for example `BitmapData` or `IsoImage`), and an ISO/ANSI template (for example `IsoTemplate` or `AnsiTemplate`).
 
-## Biometric data and storage
-- Student metadata and fingerprint templates/metadata are stored in MongoDB.
-- Fingerprint templates are encrypted with Fernet before being stored in MongoDB (set a persistent `BIOMETRIC_ENCRYPTION_KEY`). Fingerprint bitmap files are stored in local `data/biometrics/` for development, or S3-compatible object storage when configured.
-- For multi-GB production storage, configure a private S3-compatible bucket and restrict access. Do not expose biometric files through public URLs.
-- This starter encrypts templates with an application-managed Fernet key; managed KMS integration, biometric retention/deletion workflows, and liveness/identity verification are not yet implemented. Treat it as a development build until those controls and a privacy/security review are completed.
+If the scanner test fails:
+1. Confirm the MFS100 driver and Client Service are installed and running.
+2. On the same Windows PC, open `https://localhost:8003/mfs100/info` in a browser and check whether the local service responds. A browser certificate warning or connection refusal must be resolved locally.
+3. Refresh the application and use **Test Scanner Connection**.
+4. Test an actual finger capture. If the service responds but its field names differ, share the response JSON with all personal/biometric values removed so the field mapping can be adjusted. Never share actual fingerprint images/templates.
 
-## Important production notes
-- Keep `.env`, database credentials, storage credentials and JWT secret out of GitHub.
-- Use TLS, backups, least-privilege Atlas database users, private object storage, access logs and retention policies.
-- The UI lists student fingerprint counts, not raw biometric templates.
-- This initial build has role-scoped account creation and data access. Password change/reset, audit log UI, center-specific user provisioning controls, student editing/deletion, and attendance matching are planned next.
+The code change fixes the verified SDK response-envelope bug, but the scanner must still be tested on the actual Windows machine; this repository update cannot verify local driver, service, certificate, or hardware status.
+
+## Biometric data security
+
+- New fingerprint bitmap files are encrypted with Fernet before local or S3-compatible storage. Templates are also encrypted before MongoDB storage.
+- For S3-compatible storage, use a private bucket and restricted credentials. The app additionally requests server-side AES256 encryption where supported.
+- Keep the encryption key private and backed up. Do not expose biometric files using public URLs.
+- **Existing biometric files created by an earlier version are not automatically encrypted or migrated by this update.** If any already exist, restrict access to the old storage folder/bucket and plan a controlled migration before relying on this version.
+- This is still a development build. Production use requires a security/privacy review, access audit trails, tested backup/restore, retention and deletion workflows, key rotation/recovery planning, secure HTTPS hosting, and applicable legal/privacy compliance.
+
+## GitHub and secrets
+
+Never commit `.env`, MongoDB credentials, encryption keys, student data, fingerprint images/templates, certificates, or backups. If any secret was ever committed, rotate it; deleting it in a later commit does not remove it from Git history.
