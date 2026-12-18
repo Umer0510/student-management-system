@@ -208,7 +208,7 @@ def drive_service():
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(503, "Google Drive connection failed. Check service-account access and folder sharing: " + str(exc))
+        raise HTTPException(503, "Google Drive connection failed. Check OAuth authorization and folder access: " + str(exc))
 
 
 def drive_candidate_folder(student_name, student_code):
