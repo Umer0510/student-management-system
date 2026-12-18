@@ -52,6 +52,26 @@ These rules are enforced by the API, not only by hiding UI controls.
    ```
 7. Open http://127.0.0.1:8000
 
+## Google Drive biometric storage
+
+The application can store encrypted fingerprint image files in Google Drive, under one folder per candidate. To enable it:
+
+1. In Google Cloud Console, create or select a project and enable **Google Drive API**.
+2. Create a service account and generate a JSON key. Download the key to the application server/PC as `google-drive-service-account.json`. Do not upload this file to GitHub or send it in chat.
+3. Open the JSON key locally and copy the service account `client_email` value.
+4. Share your Google Drive parent folder with that service-account email and grant **Editor** access. The configured parent folder ID is `1X32_1ALz0SnlMTfQo5yY12RJfv4tkVvc`.
+5. In the private local `.env`, set:
+   ```env
+   BIOMETRIC_STORAGE=google_drive
+   GOOGLE_DRIVE_FOLDER_ID=1X32_1ALz0SnlMTfQo5yY12RJfv4tkVvc
+   GOOGLE_APPLICATION_CREDENTIALS=./google-drive-service-account.json
+   ```
+6. Install updated packages with `pip install -r requirements.txt`, restart the application, and enroll a test candidate with one finger. Confirm a candidate-named folder and encrypted `.enc` file appear in Drive.
+
+Drive stores encrypted fingerprint image files, not viewable raw PNGs. The application decrypts them only after an authenticated request. Fingerprint templates remain encrypted in MongoDB. Keep the Fernet encryption key backed up securely.
+
+**Important:** Changing `BIOMETRIC_STORAGE` affects new captures only. Existing fingerprints stored locally or in S3 stay at their existing locations and remain readable only while those original files are available. They are not automatically copied to Drive. If a candidate's fingerprint count is nonzero but the image fails to load, the student list now displays the actual retrieval error rather than silently showing an empty state.
+
 ## MFS100
 
 The included SDK calls the local Mantra service at `https://localhost:8003/mfs100/`. The SDK wraps its JSON response in a `data` property; the app now unwraps that response before checking capture fields. The app expects the service's capture JSON to contain an error code, a fingerprint bitmap (for example `BitmapData` or `IsoImage`), and an ISO/ANSI template (for example `IsoTemplate` or `AnsiTemplate`).
