@@ -19,10 +19,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from dotenv import load_dotenv
 import boto3
-from google.oauth2.credentials import Credentials
-from google.auth.transport.requests import Request
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaIoBaseUpload
+import requests
 
 load_dotenv()
 MONGO_URI = os.getenv("MONGODB_URI", "")
@@ -33,9 +30,8 @@ JWT_ALG = "HS256"
 TOKEN_MINUTES = 480
 STORE = os.getenv("BIOMETRIC_STORAGE", "local").lower()
 LOCAL_DIR = Path(os.getenv("BIOMETRIC_LOCAL_DIR", "./data/biometrics"))
-DRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID", "").strip()
-DRIVE_TOKEN_FILE = os.getenv("GOOGLE_DRIVE_TOKEN_FILE", "./google-drive-token.json").strip()
-_drive_service = None
+DRIVE_APPS_SCRIPT_URL = os.getenv("GOOGLE_APPS_SCRIPT_URL", "").strip()
+DRIVE_APPS_SCRIPT_SECRET = os.getenv("GOOGLE_APPS_SCRIPT_SECRET", "").strip()
 ph = PasswordHasher()
 
 app = FastAPI(title="Student Management System API", version="1.1.0")
@@ -187,60 +183,38 @@ def allowed_accounts(user, d):
     return list(d.users.find(query).sort("created_at", -1))
 
 
-def drive_service():
-    global _drive_service
-    if _drive_service is not None:
-        return _drive_service
-    if not DRIVE_FOLDER_ID or not Path(DRIVE_TOKEN_FILE).is_file():
-        raise HTTPException(503, "Google Drive is not authorized. Run scripts/authorize_google_drive.py and set GOOGLE_DRIVE_FOLDER_ID.")
+def apps_script_drive_request(payload):
+    if not DRIVE_APPS_SCRIPT_URL or not DRIVE_APPS_SCRIPT_SECRET:
+        raise HTTPException(503, "Set GOOGLE_APPS_SCRIPT_URL and GOOGLE_APPS_SCRIPT_SECRET in .env.")
     try:
-        credentials = Credentials.from_authorized_user_file(
-            DRIVE_TOKEN_FILE, scopes=["https://www.googleapis.com/auth/drive"]
+        response = requests.post(
+            DRIVE_APPS_SCRIPT_URL,
+            json={**payload, "secret": DRIVE_APPS_SCRIPT_SECRET},
+            timeout=90,
         )
-        if credentials.expired and credentials.refresh_token:
-            credentials.refresh(Request())
-            Path(DRIVE_TOKEN_FILE).write_text(credentials.to_json(), encoding="utf-8")
-        if not credentials.valid:
-            raise RuntimeError("Google Drive token is expired or invalid. Run the authorization script again.")
-        _drive_service = build("drive", "v3", credentials=credentials, cache_discovery=False)
-        _drive_service.files().get(fileId=DRIVE_FOLDER_ID, fields="id,mimeType").execute()
-        return _drive_service
+        response.raise_for_status()
+        result = response.json()
+        if not result.get("ok"):
+            raise RuntimeError(result.get("error", "Apps Script Drive operation failed"))
+        return result
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(503, "Google Drive connection failed. Check OAuth authorization and folder access: " + str(exc))
-
-
-def drive_candidate_folder(student_name, student_code):
-    service = drive_service()
-    safe_name = "".join(ch if ch.isalnum() or ch in " -_" else "_" for ch in student_name).strip()
-    folder_name = (safe_name + "_" + student_code.strip()).strip("_")[:150]
-    escaped_name = folder_name.replace("\\", "\\\\").replace("'", "\\'")
-    query = (f"name = '{escaped_name}' and '{DRIVE_FOLDER_ID}' in parents "
-             "and mimeType = 'application/vnd.google-apps.folder' and trashed = false")
-    found = service.files().list(q=query, pageSize=10, fields="files(id,name)").execute().get("files", [])
-    if found:
-        return found[0]["id"]
-    created = service.files().create(
-        body={"name": folder_name, "mimeType": "application/vnd.google-apps.folder", "parents": [DRIVE_FOLDER_ID]},
-        fields="id",
-    ).execute()
-    return created["id"]
+        raise HTTPException(503, "Google Drive Apps Script request failed. Check the Web App URL, deployment access and Script Properties: " + str(exc))
 
 
 def drive_upload(encrypted_data, student_name, student_code, finger_index):
-    service = drive_service()
-    folder_id = drive_candidate_folder(student_name, student_code)
+    safe_name = "".join(ch if ch.isalnum() or ch in " -_" else "_" for ch in student_name).strip()
+    candidate_folder = (safe_name + "_" + student_code.strip()).strip("_")[:150]
     filename = f"Finger_{finger_index:02d}.enc"
-    media = MediaIoBaseUpload(io.BytesIO(encrypted_data), mimetype="application/octet-stream", resumable=True)
-    query = f"name = '{filename}' and '{folder_id}' in parents and trashed = false"
-    old = service.files().list(q=query, pageSize=5, fields="files(id)").execute().get("files", [])
-    for item in old:
-        service.files().delete(fileId=item["id"]).execute()
-    created = service.files().create(
-        body={"name": filename, "parents": [folder_id]}, media_body=media, fields="id,name"
-    ).execute()
-    return {"storage": "google_drive", "file_id": created["id"], "folder_id": folder_id, "encrypted": True}
+    result = apps_script_drive_request({
+        "action": "upload",
+        "candidate_folder": candidate_folder,
+        "filename": filename,
+        "mime_type": "application/octet-stream",
+        "data_base64": base64.b64encode(encrypted_data).decode("ascii"),
+    })
+    return {"storage": "google_drive", "file_id": result["file_id"], "folder_id": result.get("folder_id"), "encrypted": True}
 
 
 def save_bio(student_id, student_name, student_code, finger):
@@ -595,10 +569,11 @@ def list_students(user=Depends(current_user), d=Depends(database)):
 def read_biometric_image(fingerprint):
     location = fingerprint.get("image_location", {})
     if location.get("storage") == "google_drive":
+        result = apps_script_drive_request({"action": "download", "file_id": location["file_id"]})
         try:
-            encrypted = drive_service().files().get_media(fileId=location["file_id"]).execute()
-        except Exception as exc:
-            raise HTTPException(404, "Fingerprint file is missing or inaccessible in Google Drive: " + str(exc))
+            encrypted = base64.b64decode(result["data_base64"], validate=True)
+        except Exception:
+            raise HTTPException(502, "Google Drive Apps Script returned invalid file data")
     elif location.get("storage") == "s3":
         bucket = os.getenv("S3_BUCKET")
         if not bucket:
