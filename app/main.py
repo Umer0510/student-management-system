@@ -19,7 +19,8 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from dotenv import load_dotenv
 import boto3
-from google.oauth2 import service_account
+from google.oauth2.credentials import Credentials
+from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
 
@@ -33,7 +34,7 @@ TOKEN_MINUTES = 480
 STORE = os.getenv("BIOMETRIC_STORAGE", "local").lower()
 LOCAL_DIR = Path(os.getenv("BIOMETRIC_LOCAL_DIR", "./data/biometrics"))
 DRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID", "").strip()
-DRIVE_CREDENTIALS = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+DRIVE_TOKEN_FILE = os.getenv("GOOGLE_DRIVE_TOKEN_FILE", "./google-drive-token.json").strip()
 _drive_service = None
 ph = PasswordHasher()
 
@@ -190,12 +191,17 @@ def drive_service():
     global _drive_service
     if _drive_service is not None:
         return _drive_service
-    if not DRIVE_FOLDER_ID or not DRIVE_CREDENTIALS:
-        raise HTTPException(503, "Google Drive is not configured. Set GOOGLE_DRIVE_FOLDER_ID and GOOGLE_APPLICATION_CREDENTIALS.")
+    if not DRIVE_FOLDER_ID or not Path(DRIVE_TOKEN_FILE).is_file():
+        raise HTTPException(503, "Google Drive is not authorized. Run scripts/authorize_google_drive.py and set GOOGLE_DRIVE_FOLDER_ID.")
     try:
-        credentials = service_account.Credentials.from_service_account_file(
-            DRIVE_CREDENTIALS, scopes=["https://www.googleapis.com/auth/drive"]
+        credentials = Credentials.from_authorized_user_file(
+            DRIVE_TOKEN_FILE, scopes=["https://www.googleapis.com/auth/drive"]
         )
+        if credentials.expired and credentials.refresh_token:
+            credentials.refresh(Request())
+            Path(DRIVE_TOKEN_FILE).write_text(credentials.to_json(), encoding="utf-8")
+        if not credentials.valid:
+            raise RuntimeError("Google Drive token is expired or invalid. Run the authorization script again.")
         _drive_service = build("drive", "v3", credentials=credentials, cache_discovery=False)
         _drive_service.files().get(fileId=DRIVE_FOLDER_ID, fields="id,mimeType").execute()
         return _drive_service
