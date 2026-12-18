@@ -54,23 +54,29 @@ These rules are enforced by the API, not only by hiding UI controls.
 
 ## Google Drive biometric storage
 
-The application can store encrypted fingerprint image files in Google Drive, under one folder per candidate. To enable it:
+The app stores encrypted fingerprint image files in Google Drive, with one folder per candidate. For a normal personal Google Drive folder, use OAuth with your own Google account (rather than a service account, which may not have Drive storage quota).
 
-1. In Google Cloud Console, create or select a project and enable **Google Drive API**.
-2. Create a service account and generate a JSON key. Download the key to the application server/PC as `google-drive-service-account.json`. Do not upload this file to GitHub or send it in chat.
-3. Open the JSON key locally and copy the service account `client_email` value.
-4. Share your Google Drive parent folder with that service-account email and grant **Editor** access. The configured parent folder ID is `1X32_1ALz0SnlMTfQo5yY12RJfv4tkVvc`.
-5. In the private local `.env`, set:
+1. In Google Cloud Console, create/select a project and enable **Google Drive API**.
+2. Configure the OAuth consent screen. If the app is in Testing mode, add your own Google account as a test user.
+3. Create an OAuth Client ID with application type **Desktop app** and download its JSON file.
+4. Save that file in the project root as `google-oauth-client.json`. Never commit it or send it in chat.
+5. Install updated requirements and authorize Drive once:
+   ```powershell
+   pip install -r requirements.txt
+   python scripts/authorize_google_drive.py
+   ```
+   A browser window opens. Sign in with the Google account that owns the target folder and approve Drive access. The script creates `google-drive-token.json`.
+6. In your private local `.env`, set:
    ```env
    BIOMETRIC_STORAGE=google_drive
    GOOGLE_DRIVE_FOLDER_ID=1X32_1ALz0SnlMTfQo5yY12RJfv4tkVvc
-   GOOGLE_APPLICATION_CREDENTIALS=./google-drive-service-account.json
+   GOOGLE_DRIVE_TOKEN_FILE=./google-drive-token.json
    ```
-6. Install updated packages with `pip install -r requirements.txt`, restart the application, and enroll a test candidate with one finger. Confirm a candidate-named folder and encrypted `.enc` file appear in Drive.
+7. Restart the app and enroll a test candidate with one finger. Confirm a folder named `Candidate Name_CandidateID` and an encrypted `.enc` file appear in your Drive folder.
 
-Drive stores encrypted fingerprint image files, not viewable raw PNGs. The application decrypts them only after an authenticated request. Fingerprint templates remain encrypted in MongoDB. Keep the Fernet encryption key backed up securely.
+Drive files are encrypted before upload and are not directly viewable as images in Drive. The application decrypts them only after an authenticated request. Fingerprint templates remain encrypted in MongoDB. Keep the Fernet encryption key and OAuth token file private and backed up securely. For hosted deployment, transfer the OAuth token file securely to the server and set the token path in its environment.
 
-**Important:** Changing `BIOMETRIC_STORAGE` affects new captures only. Existing fingerprints stored locally or in S3 stay at their existing locations and remain readable only while those original files are available. They are not automatically copied to Drive. If a candidate's fingerprint count is nonzero but the image fails to load, the student list now displays the actual retrieval error rather than silently showing an empty state.
+**Important:** Changing `BIOMETRIC_STORAGE` affects new captures only. Existing fingerprints stored locally or in S3 remain at their original locations and are not automatically copied to Drive. If a candidate's fingerprint count is nonzero but the image fails to load, the student list now displays the retrieval error instead of silently showing an empty state.
 
 ## MFS100
 
