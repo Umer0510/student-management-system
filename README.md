@@ -52,31 +52,33 @@ These rules are enforced by the API, not only by hiding UI controls.
    ```
 7. Open http://127.0.0.1:8000
 
-## Google Drive biometric storage
+## Google Drive biometric storage through Google Apps Script
 
-The app stores encrypted fingerprint image files in Google Drive, with one folder per candidate. For a normal personal Google Drive folder, use OAuth with your own Google account (rather than a service account, which may not have Drive storage quota).
+The application sends encrypted fingerprint images to a Google Apps Script Web App. Apps Script writes and reads files in your Google Drive folder. The Python server does not need a Google OAuth client JSON file or a local Google Drive token.
 
-1. In Google Cloud Console, create/select a project and enable **Google Drive API**.
-2. Configure the OAuth consent screen. If the app is in Testing mode, add your own Google account as a test user.
-3. Create an OAuth Client ID with application type **Desktop app** and download its JSON file.
-4. Save that file in the project root as `google-oauth-client.json`. Never commit it or send it in chat.
-5. Install updated requirements and authorize Drive once:
-   ```powershell
-   pip install -r requirements.txt
-   python scripts/authorize_google_drive.py
-   ```
-   A browser window opens. Sign in with the Google account that owns the target folder and approve Drive access. The script creates `google-drive-token.json`.
-6. In your private local `.env`, set:
+1. Open [Google Apps Script](https://script.google.com/) and create a new project.
+2. Replace the editor contents with `google-apps-script/Code.gs` from this repository.
+3. Open **Project Settings → Script Properties** and add:
+   - `DRIVE_ROOT_FOLDER_ID` = `1X32_1ALz0SnlMTfQo5yY12RJfv4tkVvc`
+   - `API_SECRET` = a long random secret. Generate one in PowerShell: `[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))`.
+4. Select **Deploy → New deployment → Web app**. Set **Execute as: Me** and **Who has access: Anyone**. Deploy and copy the URL ending in `/exec`.
+5. In your private project `.env`, set:
    ```env
    BIOMETRIC_STORAGE=google_drive
-   GOOGLE_DRIVE_FOLDER_ID=1X32_1ALz0SnlMTfQo5yY12RJfv4tkVvc
-   GOOGLE_DRIVE_TOKEN_FILE=./google-drive-token.json
+   GOOGLE_APPS_SCRIPT_URL=https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec
+   GOOGLE_APPS_SCRIPT_SECRET=the-same-secret-saved-in-script-properties
    ```
-7. Restart the app and enroll a test candidate with one finger. Confirm a folder named `Candidate Name_CandidateID` and an encrypted `.enc` file appear in your Drive folder.
+6. Install requirements and restart FastAPI:
+   ```powershell
+   pip install -r requirements.txt
+   uvicorn app.main:app --host 127.0.0.1 --port 8000
+   ```
+7. Enroll a test candidate. Apps Script creates a folder named `Candidate Name_CandidateID` under the configured Drive root and saves encrypted files such as `Finger_01.enc`. Open the candidate fingerprint view in the app to test retrieval.
 
-Drive files are encrypted before upload and are not directly viewable as images in Drive. The application decrypts them only after an authenticated request. Fingerprint templates remain encrypted in MongoDB. Keep the Fernet encryption key and OAuth token file private and backed up securely. For hosted deployment, transfer the OAuth token file securely to the server and set the token path in its environment.
+The Apps Script Web App executes as the Google account that deployed it. Do not make the Drive folder public. Keep the deployment URL and API secret private. The secret is an application-level shared secret, not a replacement for HTTPS or user authentication. Redeploy a new version after changing Apps Script code.
 
-**Important:** Changing `BIOMETRIC_STORAGE` affects new captures only. Existing fingerprints stored locally or in S3 remain at their original locations and are not automatically copied to Drive. If a candidate's fingerprint count is nonzero but the image fails to load, the student list now displays the retrieval error instead of silently showing an empty state.
+Existing fingerprints stored locally or through the previous direct-OAuth integration are not automatically migrated. Keep the old OAuth token file until existing records have been tested or migrated. The application stores encrypted image files; they are not directly viewable as normal pictures in Drive.
+
 
 ## MFS100
 
