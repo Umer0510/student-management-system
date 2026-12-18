@@ -21,13 +21,16 @@ async function loadStudents(){try{students=await api('/students');renderStudents
 function renderStudents(){
  $('studentsRows').innerHTML=students.map(s=>{
   const thumbs=(s.fingerprints||[]).map(f=>'<button type="button" class="finger-thumb-button" title="View / download finger '+f.finger_index+'" onclick="openFingerprints(\''+s.id+'\')"><img class="finger-thumb" alt="Finger '+f.finger_index+'" src="data:'+f.media_type+';base64,'+f.image_base64+'"></button>').join('');
-  const add=me&&me.role==='center'?'<button class="btn btn-warning btn-small" onclick="openAddMissing(\''+s.id+'\')">Add Missing</button>':'';
-  return '<tr><td>'+esc(s.name)+'</td><td>'+esc(s.student_code)+'</td><td>'+esc(s.batch_name||'')+'</td><td>'+esc(s.mobile||'')+'</td><td><div class="finger-thumb-row">'+(thumbs||'<span class="muted">No images</span>')+'</div><span class="muted">'+(s.fingerprints||[]).length+'/5 captured</span><br><button class="btn btn-primary btn-small" onclick="openFingerprints(\''+s.id+'\')">View / Download</button> '+add+'</td><td>'+new Date(s.created_at).toLocaleDateString()+'</td></tr>';
- }).join('')||'<tr><td colspan="6">No students found</td></tr>';
+  const add=me&&me.role==='center'?'<button class="btn btn-warning btn-small" onclick="openAddMissing(\''+s.id+'\')">Add Missing Finger</button>':'';
+  return '<tr><td><strong>'+esc(s.name)+'</strong></td><td>'+esc(s.student_code)+'</td><td><div class="finger-thumb-row">'+(thumbs||'<span class="muted">No fingerprints captured</span>')+'</div><span class="muted">'+(s.fingerprints||[]).length+'/5 captured</span><br><button class="btn btn-primary btn-small" onclick="openFingerprints(\''+s.id+'\')">View / Download</button> '+add+'</td></tr>';
+ }).join('')||'<tr><td colspan="3">No students found</td></tr>';
 }
 function renderSearch(){
  const q=$('searchBox').value.toLowerCase();
- $('searchRows').innerHTML=students.filter(s=>[s.name,s.student_code,s.mobile,s.batch_name].join(' ').toLowerCase().includes(q)).map(s=>'<tr><td>'+esc(s.name)+'</td><td>'+esc(s.student_code)+'</td><td>'+esc(s.batch_name||'')+'</td><td>'+esc(s.mobile||'')+'</td><td>'+(s.fingerprints||[]).length+'/5 <button class="btn btn-primary btn-small" onclick="openFingerprints(\''+s.id+'\')">View / Download</button></td></tr>').join('');
+ $('searchRows').innerHTML=students.filter(s=>[s.name,s.student_code].join(' ').toLowerCase().includes(q)).map(s=>{
+  const thumbs=(s.fingerprints||[]).map(f=>'<button type="button" class="finger-thumb-button" title="View / download finger '+f.finger_index+'" onclick="openFingerprints(\''+s.id+'\')"><img class="finger-thumb" alt="Finger '+f.finger_index+'" src="data:'+f.media_type+';base64,'+f.image_base64+'"></button>').join('');
+  return '<tr><td>'+esc(s.name)+'</td><td>'+esc(s.student_code)+'</td><td><div class="finger-thumb-row">'+(thumbs||'<span class="muted">No fingerprints captured</span>')+'</div><span class="muted">'+(s.fingerprints||[]).length+'/5 captured</span><br><button class="btn btn-primary btn-small" onclick="openFingerprints(\''+s.id+'\')">View / Download</button></td></tr>';
+ }).join('')||'<tr><td colspan="3">No matching students</td></tr>';
 }
 $('searchBox').oninput=renderSearch;$('reloadStudents').onclick=loadStudents;
 function buildFingers(){const names=['Right Thumb','Right Index','Right Middle','Right Ring','Right Little'];$('fingerGrid').innerHTML=names.map((n,i)=>`<div class="finger-box"><b>${n}</b><div class="finger-preview" id="preview${i}"><span class="placeholder-text">No capture</span></div><div id="quality${i}" class="muted">Not captured</div><button type="button" class="capture-btn" id="cap${i}" onclick="captureFinger(${i})">Capture Finger ${i+1}</button></div>`).join('')}
