@@ -2,6 +2,7 @@ import os
 import secrets
 import base64
 import hashlib
+import io
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -18,6 +19,9 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from dotenv import load_dotenv
 import boto3
+from google.oauth2 import service_account
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaIoBaseUpload
 
 load_dotenv()
 MONGO_URI = os.getenv("MONGODB_URI", "")
@@ -28,6 +32,9 @@ JWT_ALG = "HS256"
 TOKEN_MINUTES = 480
 STORE = os.getenv("BIOMETRIC_STORAGE", "local").lower()
 LOCAL_DIR = Path(os.getenv("BIOMETRIC_LOCAL_DIR", "./data/biometrics"))
+DRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID", "").strip()
+DRIVE_CREDENTIALS = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+_drive_service = None
 ph = PasswordHasher()
 
 app = FastAPI(title="Student Management System API", version="1.1.0")
@@ -179,7 +186,58 @@ def allowed_accounts(user, d):
     return list(d.users.find(query).sort("created_at", -1))
 
 
-def save_bio(student_id, finger):
+def drive_service():
+    global _drive_service
+    if _drive_service is not None:
+        return _drive_service
+    if not DRIVE_FOLDER_ID or not DRIVE_CREDENTIALS:
+        raise HTTPException(503, "Google Drive is not configured. Set GOOGLE_DRIVE_FOLDER_ID and GOOGLE_APPLICATION_CREDENTIALS.")
+    try:
+        credentials = service_account.Credentials.from_service_account_file(
+            DRIVE_CREDENTIALS, scopes=["https://www.googleapis.com/auth/drive"]
+        )
+        _drive_service = build("drive", "v3", credentials=credentials, cache_discovery=False)
+        _drive_service.files().get(fileId=DRIVE_FOLDER_ID, fields="id,mimeType").execute()
+        return _drive_service
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Google Drive connection failed. Check service-account access and folder sharing: " + str(exc))
+
+
+def drive_candidate_folder(student_name, student_code):
+    service = drive_service()
+    safe_name = "".join(ch if ch.isalnum() or ch in " -_" else "_" for ch in student_name).strip()
+    folder_name = (safe_name + "_" + student_code.strip()).strip("_")[:150]
+    escaped_name = folder_name.replace("\\", "\\\\").replace("'", "\\'")
+    query = (f"name = '{escaped_name}' and '{DRIVE_FOLDER_ID}' in parents "
+             "and mimeType = 'application/vnd.google-apps.folder' and trashed = false")
+    found = service.files().list(q=query, pageSize=10, fields="files(id,name)").execute().get("files", [])
+    if found:
+        return found[0]["id"]
+    created = service.files().create(
+        body={"name": folder_name, "mimeType": "application/vnd.google-apps.folder", "parents": [DRIVE_FOLDER_ID]},
+        fields="id",
+    ).execute()
+    return created["id"]
+
+
+def drive_upload(encrypted_data, student_name, student_code, finger_index):
+    service = drive_service()
+    folder_id = drive_candidate_folder(student_name, student_code)
+    filename = f"Finger_{finger_index:02d}.enc"
+    media = MediaIoBaseUpload(io.BytesIO(encrypted_data), mimetype="application/octet-stream", resumable=True)
+    query = f"name = '{filename}' and '{folder_id}' in parents and trashed = false"
+    old = service.files().list(q=query, pageSize=5, fields="files(id)").execute().get("files", [])
+    for item in old:
+        service.files().delete(fileId=item["id"]).execute()
+    created = service.files().create(
+        body={"name": filename, "parents": [folder_id]}, media_body=media, fields="id,name"
+    ).execute()
+    return {"storage": "google_drive", "file_id": created["id"], "folder_id": folder_id, "encrypted": True}
+
+
+def save_bio(student_id, student_name, student_code, finger):
     if not BIO_KEY:
         raise HTTPException(
             503,
@@ -206,7 +264,9 @@ def save_bio(student_id, finger):
         )
 
     digest = hashlib.sha256(image).hexdigest()
-    if STORE == "s3":
+    if STORE == "google_drive":
+        location = drive_upload(encrypted_image, student_name, student_code, finger.finger_index)
+    elif STORE == "s3":
         bucket = os.getenv("S3_BUCKET")
         endpoint = os.getenv("S3_ENDPOINT")
         if not bucket:
@@ -227,12 +287,14 @@ def save_bio(student_id, finger):
             ServerSideEncryption="AES256",
         )
         location = {"storage": "s3", "key": key, "encrypted": True}
-    else:
+    elif STORE == "local":
         folder = LOCAL_DIR / str(student_id)
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / f"finger-{finger.finger_index}.enc"
         target.write_bytes(encrypted_image)
         location = {"storage": "local", "path": str(target), "encrypted": True}
+    else:
+        raise HTTPException(503, "Unsupported BIOMETRIC_STORAGE. Use google_drive, s3, or local.")
 
     return {
         "finger_index": finger.finger_index,
@@ -480,7 +542,7 @@ def create_student(payload: StudentIn, user=Depends(current_user), d=Depends(dat
         raise HTTPException(409, "Batch student limit reached")
 
     student_id = ObjectId()
-    biometrics = [save_bio(student_id, finger) for finger in payload.fingers]
+    biometrics = [save_bio(student_id, payload.name, payload.student_code, finger) for finger in payload.fingers]
     student = {
         "_id": student_id,
         "name": proper_name(payload.name),
@@ -526,7 +588,12 @@ def list_students(user=Depends(current_user), d=Depends(database)):
 
 def read_biometric_image(fingerprint):
     location = fingerprint.get("image_location", {})
-    if location.get("storage") == "s3":
+    if location.get("storage") == "google_drive":
+        try:
+            encrypted = drive_service().files().get_media(fileId=location["file_id"]).execute()
+        except Exception as exc:
+            raise HTTPException(404, "Fingerprint file is missing or inaccessible in Google Drive: " + str(exc))
+    elif location.get("storage") == "s3":
         bucket = os.getenv("S3_BUCKET")
         if not bucket:
             raise HTTPException(503, "S3_BUCKET is not configured")
@@ -590,7 +657,7 @@ def add_missing_finger(student_id: str, payload: FingerIn, user=Depends(current_
     existing = student.get("fingerprints", [])
     if any(item.get("finger_index") == payload.finger_index for item in existing):
         raise HTTPException(409, "This finger is already captured")
-    saved = save_bio(student["_id"], payload)
+    saved = save_bio(student["_id"], student["name"], student["student_code"], payload)
     count = len(existing) + 1
     d.students.update_one(
         {"_id": student["_id"], "scope_id": user["_id"]},
